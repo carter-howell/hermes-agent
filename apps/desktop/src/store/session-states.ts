@@ -52,6 +52,7 @@ import {
   rekeyPreviewTabsSession,
   setPreviewScope
 } from './preview'
+import { pruneBackgroundPreviews } from './preview-background'
 import { forgetPendingRuntimeTabs } from './preview-ownership'
 import { dropPreviewArtifactsForProfile, migratePreviewArtifactsForProfile } from './preview-status'
 import { $activeGatewayProfile, normalizeProfileKey } from './profile'
@@ -926,6 +927,8 @@ function evictable(runtimeId: string, state: ClientSessionState): boolean {
  *  FIRST publish always lands in full because a resume can publish its idle
  *  state a beat before `$activeSessionId` / the tile binding points at it. */
 export function publishSessionState(runtimeId: string, state: ClientSessionState) {
+  // A runtime rebound to a different durable chat must not retain its old consent.
+  pruneBackgroundPreviews((id, storedId) => id !== runtimeId || storedId === state.storedSessionId)
   const current = $sessionStates.get()
   const prev = current[runtimeId] ?? null
 
@@ -969,6 +972,7 @@ export function releaseSessionTranscript(runtimeId: string, state?: ClientSessio
 }
 
 export function dropSessionState(runtimeId: string) {
+  pruneBackgroundPreviews(id => id !== runtimeId)
   // Disarm the watchdog — a dropped runtime must not fire a stale clear later.
   // Settle-grace entries are keyed by stored id and self-expire; leave them so
   // a just-finished session's row survives merge eviction even if its tile or
@@ -1016,6 +1020,7 @@ export function clearAllSessionStates() {
   sessionScopeByRuntimeId.clear()
   sessionOwnerByRuntimeId.clear()
   forgetPendingRuntimeTabs()
+  pruneBackgroundPreviews(() => false)
   $stalledSessionIds.set([])
   $sessionStates.set({})
 }
@@ -2758,7 +2763,10 @@ export function dropTilesForProfile(
   persistTiles()
   // The rail is a profile-keyed family too (a later same-named profile must not inherit the tabs).
   // F4: the cookie jar lives in LOCAL userData — clear it only for a LOCAL delete, never a remote one.
-  dropPreviewTabsForProfile(name, (String(route?.connectionId ?? '').trim() || LOCAL_CONNECTION_ID) === LOCAL_CONNECTION_ID)
+  dropPreviewTabsForProfile(
+    name,
+    (String(route?.connectionId ?? '').trim() || LOCAL_CONNECTION_ID) === LOCAL_CONNECTION_ID
+  )
   dropBrowserProfilePrefs(name, route?.connectionId?.trim() || undefined)
   dropQueuedLaunchPicksForProfile(name, route ? (route.connectionId ?? '') : undefined)
 }

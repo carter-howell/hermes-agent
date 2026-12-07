@@ -23,6 +23,7 @@ import { type AppearanceValues, applyAppearance, THEME_MODES } from '@/store/app
 import { type ClarifyRequest, normalizeQuestions, setClarifyRequest } from '@/store/clarify'
 import type { ScopedServerRequest } from '@/store/gateway'
 import { dispatchNativeNotification } from '@/store/native-notifications'
+import { backgroundPreviewGrant, type BackgroundPreviewGrant } from '@/store/preview-background'
 import type { PreviewOwner } from '@/store/preview-ownership'
 import {
   setSecretRequest,
@@ -88,6 +89,32 @@ const previewOwnerFor = (sessionId: string): PreviewOwner | undefined =>
         sessionId: storedSessionIdForRuntimeId(sessionId)
       }
     : undefined
+
+const backgroundGrantFor = (request: ScopedServerRequest, runtimeId: string): BackgroundPreviewGrant | null => {
+  const sessionId = storedSessionIdForRuntimeId(runtimeId)
+  return sessionId
+    ? backgroundPreviewGrant({
+        connectionId: request.connectionId ?? null,
+        profile: request.profile,
+        runtimeId,
+        sessionId
+      })
+    : null
+}
+
+async function runBackgroundPreview<T>(grant: BackgroundPreviewGrant, operation: () => Promise<T>): Promise<T> {
+  grant.signal.throwIfAborted()
+  const cancelled = Promise.withResolvers<never>()
+  const abort = () => cancelled.reject(grant.signal.reason)
+  grant.signal.addEventListener('abort', abort, { once: true })
+  try {
+    const result = await Promise.race([operation(), cancelled.promise])
+    grant.signal.throwIfAborted()
+    return result
+  } finally {
+    grant.signal.removeEventListener('abort', abort)
+  }
+}
 
 const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined)
 
@@ -443,7 +470,25 @@ const terminalRead: Handler = ({ request }) => {
   answerValue(request, readActiveTerminal({ count: num(request.params.count), start: num(request.params.start) }))
 }
 
-const previewRead: Handler = ({ request, sessionId }) => {
+const previewRead: Handler = ({ isActiveSession, request, sessionId }) => {
+  if (!isActiveSession) {
+    const grant = backgroundGrantFor(request, sessionId)
+    if (!grant) {
+      answerValue(request, {
+        error: 'Background browser permission is off or the private page is unavailable.',
+        success: false
+      })
+      return
+    }
+    const owner = { ...grant, tabId: grant.tabId }
+    void runBackgroundPreview(grant, () =>
+      readActivePreview({ count: num(request.params.count), start: num(request.params.start) }, owner, grant.signal)
+    ).then(
+      result => answerValue(request, result),
+      () => answerValue(request, { error: 'Background browser work was cancelled.', success: false })
+    )
+    return
+  }
   // read_preview tool: the active preview tab's page text is async. Empty = nothing open.
   // The window that passes the session gate may be the chat window while the
   // live webview lives in the popped-out Browser renderer — forward there
@@ -455,9 +500,10 @@ const previewRead: Handler = ({ request, sessionId }) => {
   // A browser host has no pop-out and no readable surface to forward to, so
   // asking would only wait out the pop-out timeout before the same answer.
   void (async () => {
-    const result = hasLivePreviewSurface(owner) || !hostHas('webviewPreview')
-      ? await readActivePreview(opts, owner)
-      : ((await requestPopoutPreviewRead(opts, owner)) ?? (await readActivePreview(opts, owner)))
+    const result =
+      hasLivePreviewSurface(owner) || !hostHas('webviewPreview')
+        ? await readActivePreview(opts, owner)
+        : ((await requestPopoutPreviewRead(opts, owner)) ?? (await readActivePreview(opts, owner)))
 
     answerValue(request, result)
   })()
@@ -581,9 +627,11 @@ const previewAct: Handler = ({ deps, isActiveSession, request, sessionId }) => {
     return
   }
 
-  if (!isActiveSession) {
+  const backgroundGrant = !isActiveSession ? backgroundGrantFor(request, sessionId) : null
+  if (!isActiveSession && !backgroundGrant) {
     answerValue(request, {
-      error: 'The in-app browser only takes actions in the session the user is looking at.',
+      error:
+        'The in-app browser only takes actions in the session the user is looking at unless this chat has background browser permission.',
       success: false
     })
 
@@ -592,7 +640,7 @@ const previewAct: Handler = ({ deps, isActiveSession, request, sessionId }) => {
 
   // The agent drives ITS session's page: with a tile focused, the primary's
   // agent must not reach into the tile's tabs (#73890).
-  const owner = previewOwnerFor(sessionId)
+  const owner = backgroundGrant ? { ...backgroundGrant, tabId: backgroundGrant.tabId } : previewOwnerFor(sessionId)
 
   // The keystroke loop has to be able to stop when this request is withdrawn
   // (tool timeout or turn interrupt). The local interrupted flag can flip
@@ -627,7 +675,7 @@ const previewAct: Handler = ({ deps, isActiveSession, request, sessionId }) => {
       // answer with the pop-out's result. No pop-out answering (null) falls
       // through to the local engine, which keeps the legacy NOTHING_OPEN
       // error for a genuinely closed pane.
-      if (!hasLivePreviewSurface(owner)) {
+      if (!backgroundGrant && !hasLivePreviewSurface(owner)) {
         const remote = await requestPopoutPreviewAct(action, owner)
 
         if (remote) {
@@ -638,7 +686,11 @@ const previewAct: Handler = ({ deps, isActiveSession, request, sessionId }) => {
       }
 
       const run = await loadPreviewEngine()
-      const result = await run(action, signal, owner)
+      const result = backgroundGrant
+        ? await runBackgroundPreview(backgroundGrant, () =>
+            run(action, AbortSignal.any([signal, backgroundGrant.signal]), owner)
+          )
+        : await run(action, signal, owner)
 
       answerValue(request, result)
     } catch (error) {
@@ -859,13 +911,17 @@ export function handleServerRequest(
   if (WINDOW_OWNED_REQUESTS.has(request.method)) {
     // Route window.read through the tolerant claim (see windowReadClaimsSession);
     // every other window-owned request keeps the strict host check.
-    const route = previewSessionRoute({
-      activeSessionId,
-      method: request.method,
-      replayed: request.replayed,
-      sessionId,
-      storedIdForRuntimeId
-    })
+    const backgroundClaim =
+      (request.method === 'preview.read' || request.method === 'preview.act') && backgroundGrantFor(request, sessionId)
+    const route = backgroundClaim
+      ? 'run'
+      : previewSessionRoute({
+          activeSessionId,
+          method: request.method,
+          replayed: request.replayed,
+          sessionId,
+          storedIdForRuntimeId
+        })
 
     if (route === 'ignore') {
       // Silence alone lets the owner win the fanout race (#113348:

@@ -337,7 +337,7 @@ export function PreviewPane({
   // the live address through this mirror instead of a stale closure.
   const targetUrlRef = useRef(target.url)
   targetUrlRef.current = target.url
-  const ownerSessionIdRef = useRef(sessionId)  // tab owner, read by the guest effect to resolve its partition
+  const ownerSessionIdRef = useRef(sessionId) // tab owner, read by the guest effect to resolve its partition
   ownerSessionIdRef.current = sessionId
   const [devtoolsOpen, setDevtoolsOpen] = useState(false)
   const [history, setHistory] = useState({ back: false, forward: false })
@@ -865,7 +865,7 @@ export function PreviewPane({
 
     const lifetime = new AbortController()
 
-    const unregister = registerPreviewPageReader(tabId, async () => {
+    const unregister = registerPreviewPageReader(tabId, async requestSignal => {
       const webview = webviewRef.current
 
       if (!webview?.executeJavaScript) {
@@ -874,7 +874,7 @@ export function PreviewPane({
 
       const text = await withPreviewDeadline(
         signal => runPreviewGuestScript(webview, 'document.body ? document.body.innerText : ""', signal),
-        lifetime.signal
+        requestSignal ? AbortSignal.any([lifetime.signal, requestSignal]) : lifetime.signal
       )
 
       return {

@@ -25,6 +25,7 @@ import { FileTypeIcon } from '@/components/ui/file-type-icon'
 import { ToolIcon } from '@/components/ui/tool-icon'
 import { translateNow } from '@/i18n'
 import { openExternalLink } from '@/lib/external-link'
+import { $activeConnectionId } from '@/store/connections'
 import { $rightRailActiveTabId, type RightRailTabId, selectRightRailTab } from '@/store/layout'
 import {
   $browserPages,
@@ -43,6 +44,7 @@ import {
   type PreviewTarget,
   setPreviewTabPinned
 } from '@/store/preview'
+import { $backgroundPreviewGrants, pruneBackgroundPreviews } from '@/store/preview-background'
 import { explicitOpenBlocksZone, PREVIEW_TILE_PREFIX } from '@/store/preview-explicit'
 import { canOpenBrowserWindow } from '@/store/windows'
 
@@ -234,6 +236,10 @@ function existingPreviewAnchor(tabId: string): string | undefined {
  *  and the tree's active pane agreeing, and front a tile when its tab is
  *  selected. Call once from the root. */
 export function watchPreviewTiles(): void {
+  const prune = () => pruneBackgroundPreviews(() => true)
+  $previewTabs.listen(prune)
+  $poppedBrowserTabIds.listen(prune)
+  $activeConnectionId.listen(() => pruneBackgroundPreviews(() => false))
   watchPreviewTileMirror()
 
   window.hermesDesktop?.onBrowserPopoutClosed?.(tabId => {
@@ -345,6 +351,8 @@ const watchPreviewTileMirror = paneMirror<{ id: string }>({
   source: $dockedVisiblePreviewTabs,
   retain: retainHiddenPreview,
   retainLimit: HIDDEN_LIVE_PREVIEW_LIMIT,
+  retainReserved: tabId => $backgroundPreviewGrants.get().some(grant => grant.tabId === tabId),
+  also: [$backgroundPreviewGrants],
   key: tab => tab.id,
   prefix: PREVIEW_TILE_PREFIX,
   // The FIRST preview still opens its own zone docked beside main (identical

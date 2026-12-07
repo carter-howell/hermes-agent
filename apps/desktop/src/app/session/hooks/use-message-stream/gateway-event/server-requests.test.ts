@@ -752,7 +752,8 @@ describe('preview requests act for the session that asked (#73890)', () => {
       const fromX = deliver('preview.read', { session_id: 'rt-x' }, 'rt-a')
 
       await vi.waitFor(() => expect(fromX.respond).toHaveBeenCalledTimes(1), { timeout: 30_000 })
-      expect(fromX.respond.mock.calls[0][0].value).toBe('')
+      expect(JSON.parse(fromX.respond.mock.calls[0][0].value)).toMatchObject({ success: false })
+      expect(fromX.respond.mock.calls[0][0].value).not.toContain('PROFILE_Y_PRIVATE_TEXT')
 
       // Control: the pin's own profile still reads it.
       const fromA = deliver('preview.read', { session_id: 'rt-a' }, 'rt-a')

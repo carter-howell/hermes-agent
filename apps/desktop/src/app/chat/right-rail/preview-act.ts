@@ -787,6 +787,7 @@ export async function actOnActivePreview(
   signal?: AbortSignal,
   owner?: PreviewOwner
 ): Promise<PreviewActResult> {
+  signal?.throwIfAborted()
   const nav = NAV_ACTIONS.find(verb => verb === action.kind)
 
   if (nav) {
@@ -812,7 +813,20 @@ export async function actOnActivePreview(
   const run: PreviewScriptRunner = (code, tripSignal) =>
     runner(code, signal && tripSignal ? AbortSignal.any([signal, tripSignal]) : (signal ?? tripSignal))
 
-  const input = activePreviewInput(owner)
+  const channel = activePreviewInput(owner)
+  const input =
+    channel && signal
+      ? {
+          focus: () => {
+            signal.throwIfAborted()
+            channel.focus()
+          },
+          send: (event: Parameters<PreviewInputHandle['send']>[0]) => {
+            signal.throwIfAborted()
+            channel.send(event)
+          }
+        }
+      : channel
   const perform = () => actWithChannels(action as PreviewActAction, run, input, signal)
 
   if (!runner.withActivity) {

@@ -77,6 +77,8 @@ export interface PaneMirror<T> {
   /** Most retained tiles kept at once; the longest-retained is disposed
    *  first. Required with `retain`: every retained body costs memory. */
   retainLimit?: number
+  /** Separately bounded by the caller (explicit user grants), not LRU-evictable. */
+  retainReserved?: (key: string) => boolean
 }
 
 /** Build a `watch*` fn: syncs once, then re-syncs on every source/also change.
@@ -188,7 +190,8 @@ export function paneMirror<T>(cfg: PaneMirror<T>): () => void {
       dispose(key)
     }
 
-    for (const key of [...parked].slice(0, Math.max(0, parked.size - (cfg.retainLimit ?? 0)))) {
+    const ordinary = [...parked].filter(key => !cfg.retainReserved?.(key))
+    for (const key of ordinary.slice(0, Math.max(0, ordinary.length - (cfg.retainLimit ?? 0)))) {
       dispose(key)
     }
 

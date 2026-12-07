@@ -26,6 +26,7 @@ import { ANNOTATE_BLUE } from '@/lib/preview-annotate'
 import { cn } from '@/lib/utils'
 import { canOpenBrowserWindow, isBrowserWindow } from '@/store/windows'
 
+import { PreviewBackgroundSwitch } from './preview-background-switch'
 import { PreviewVaultButton } from './preview-vault-picker'
 
 interface PreviewBrowserBarProps {
@@ -178,6 +179,7 @@ export function PreviewBrowserBar({
         label={copy.reload}
         onSelect={onReload}
       />
+      {tabId && !isBrowserWindow() && <PreviewBackgroundSwitch tabId={tabId} />}
       {/* The copy control lives INSIDE the field, on its right edge — the
           same pre-faded inline icon code blocks use, not a toolbar button.
           It copies what the field shows: on a remote gateway, that is the

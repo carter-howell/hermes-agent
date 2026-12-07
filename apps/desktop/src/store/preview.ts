@@ -379,7 +379,9 @@ export function migratePreviewTabsForProfile(oldProfile: string, newProfile: str
 
   // P2-7 (#150283): move the imported sign-ins record + per-profile cookie jar (Electron main,
   // userData) old→new so the rename does not strand or orphan the cookies.
-  void window.hermesDesktop?.migratePreviewSigninsForProfile?.({ oldProfile: from, newProfile: to })?.catch(() => undefined)
+  void window.hermesDesktop
+    ?.migratePreviewSigninsForProfile?.({ oldProfile: from, newProfile: to })
+    ?.catch(() => undefined)
 }
 
 if (typeof window !== 'undefined') {
@@ -402,7 +404,18 @@ export function previewTabsFor(owner: PreviewOwner = $focusedStoredSessionId.get
     return $previewTabs.get().filter(tab => tab.id === own)
   }
 
-  return bucketTabsFor($previewTabs.get(), ownerIdentity(owner), viewKey, viewKey)
+  const tabs = bucketTabsFor($previewTabs.get(), ownerIdentity(owner), viewKey, viewKey)
+
+  // An admitted background request pins one strictly private tab for its lifetime.
+  return owner && typeof owner === 'object' && owner.tabId
+    ? tabs.filter(
+        tab =>
+          tab.id === owner.tabId &&
+          tab.pinned === false &&
+          tab.target.kind === 'url' &&
+          tab.sessionId === owner.sessionId
+      )
+    : tabs
 }
 
 /** Ids of the tabs `owner` may see in ANY profile's rail, for scoping a

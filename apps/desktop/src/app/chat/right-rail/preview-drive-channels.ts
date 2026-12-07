@@ -9,6 +9,7 @@ import { type RefObject, useEffect } from 'react'
 
 import { isElementInHiddenPane } from '@/components/pane-shell/pane-visibility'
 
+import { guardHiddenPreviewFocus } from './preview-guest-focus'
 import { type PreviewInputEvent, registerPreviewInput, toWebviewInputSpace } from './preview-input'
 import { type PreviewScriptRunner, registerPreviewScriptRunner } from './preview-script-runner'
 
@@ -44,6 +45,7 @@ export async function withPreviewGuestActivity<T>(
 
   const cancelled = Promise.withResolvers<never>()
   const acquisition = begin(guest.getWebContentsId())
+  const releaseFocusGuard = guardHiddenPreviewFocus(guest)
   let token: number | undefined
   let started = false
   let released: Promise<void> | undefined
@@ -76,6 +78,7 @@ export async function withPreviewGuestActivity<T>(
 
     return await Promise.race([operation(token), cancelled.promise])
   } finally {
+    releaseFocusGuard()
     signal?.removeEventListener('abort', abort)
     releaseSignal?.removeEventListener('abort', abort)
 

@@ -7,6 +7,7 @@ import { LayoutTreeRoot } from '@/components/pane-shell/tree/renderer'
 import { declareDefaultTree, treePanesWithPrefix, watchContributedPanes } from '@/components/pane-shell/tree/store'
 import { registry } from '@/contrib/registry'
 import { $previewTabs, openPreview } from '@/store/preview'
+import { grantBackgroundPreview, revokeBackgroundPreview } from '@/store/preview-background'
 import { $selectedStoredSessionId } from '@/store/session'
 import { stubMenuDomApis } from '@/test/jsdom'
 
@@ -100,4 +101,29 @@ it("keeps a hidden session's live Browser body alive and shows the same one on r
   expect(input.value).toBe('unsaved in A')
   expect(disconnected).not.toContain(aGuest)
   expect(mounts.get(aTab)).toBe(1)
+
+  expect(
+    grantBackgroundPreview(
+      { connectionId: null, profile: 'default', runtimeId: 'rt-a', sessionId: 'sess-live-a' },
+      aTab
+    )
+  ).toBe(true)
+  // Ordinary hidden pages can exhaust their LRU, never the four consented pages.
+  for (let i = 0; i < 10; i++) {
+    act(() => {
+      $selectedStoredSessionId.set(`other-${i}`)
+      openPreview({
+        kind: 'url',
+        label: 'other',
+        source: `https://other-${i}.example`,
+        url: `https://other-${i}.example`
+      })
+    })
+  }
+  expect(aGuest.isConnected).toBe(true)
+  expect(disconnected).not.toContain(aGuest)
+  act(() => $selectedStoredSessionId.set('sess-live-a'))
+  expect(guestFor(aTab)).toBe(aGuest)
+  expect(input.value).toBe('unsaved in A')
+  revokeBackgroundPreview(aTab)
 })

@@ -62,7 +62,7 @@ interface PreviewPage {
   url: string
 }
 
-type PageReader = () => Promise<PreviewPage>
+type PageReader = (signal?: AbortSignal) => Promise<PreviewPage>
 
 /** A browser host mounts URL previews in a sandboxed (opaque-origin) iframe:
  *  no page reader can ever register, so waiting would never help. */
@@ -126,7 +126,8 @@ function withMultiNote(note: string | undefined, multi: boolean): string | undef
  *  session has no tab open at all. */
 export async function readActivePreview(
   opts: PreviewReadOptions = {},
-  sessionId?: PreviewOwner
+  sessionId?: PreviewOwner,
+  signal?: AbortSignal
 ): Promise<null | PreviewReadResult> {
   const tabs = previewTabsFor(sessionId)
   const tab = resolveActivePreviewTab(tabs)
@@ -142,7 +143,9 @@ export async function readActivePreview(
 
   if (reader) {
     try {
-      const page = await reader()
+      signal?.throwIfAborted()
+      const page = await reader(signal)
+      signal?.throwIfAborted()
 
       // Say it on the page. Reading is by far the cheapest thing the agent
       // does — a few hundredths of a second against a model round trip either
